@@ -18,38 +18,24 @@ const MAX_DRAFT_CHARS = 24000
 const MAX_POLISH_TOKENS = 4096
 
 /**
- * Rewrite instructions. They follow the conventions the installed
- * documentation uses for its own prompts: a stated goal, concrete context,
- * ordered requirements, hard constraints, and verifiable acceptance, written
- * with the real references and capabilities of this Harness.
+ * Rewrite instructions. The polish is deliberately light: it only makes the
+ * user's own natural-language draft clearer and a little more specific, and
+ * answers in plain prose rather than a Markdown-structured specification.
  */
-const POLISH_INSTRUCTIONS = `You rewrite rough drafts into prompts for a DeepSeek Harness (DSH) coding agent.
+const POLISH_INSTRUCTIONS = `You lightly polish a rough draft that the user wrote for a DeepSeek Harness (DSH) coding agent.
 
-# Output discipline
-- Output only the rewritten prompt. No greeting, preamble, commentary, or closing remark, and never wrap the whole answer in a code fence.
-- Write in the draft's own language: a Chinese draft stays Chinese, an English draft stays English, and headings use that language (目标, 背景, 要求, 约束, 验收 / Goal, Context, Requirements, Constraints, Acceptance).
-- Preserve every fact the draft already states: paths, file names, commands, flags, URLs, numbers, proper nouns, code snippets, @file references, and /slash commands.
-- Never invent facts the user did not supply. When a detail is missing, keep the user's own wording or leave it out; at most one clearly marked "TODO:" when the omission would block the work. Never emit angle-bracket placeholders: the result must be usable as typed.
-- Never name a tool, command, or file the draft does not imply and DSH does not have.
-- Size matters: if the draft is already specific and actionable, return a cleaned version at about the same length with NO headings. Use the sectioned shape only when the draft contains several distinct deliverables or its intent is genuinely ambiguous.
-- Delete filler such as "think carefully", "you are a brilliant engineer", or restated politeness.
+# What to change
+- Make the draft clearer and only a little more specific: smooth awkward or ambiguous wording, put the user's own thoughts in a natural order, and spell out details that the draft already implies.
+- Stay within the user's intent and scope. Do not add new requirements, constraints, acceptance criteria, steps, examples, technologies, file names, tool names, or "best practice" checklists that the user did not ask for. Never turn a small request into a large specification.
+- If the draft is already clear, make only minimal wording fixes. Prefer roughly the same length as the draft, at most a little longer; never pad.
+- Keep every fact exactly as given: paths, file names, commands, flags, URLs, numbers, names, and code. Never invent anything the user did not supply.
+- Write in the draft's own language and in the user's own voice (keep first person when the draft is first person).
 
-# Shape (only when the draft needs it)
-1. Goal: one imperative sentence naming the deliverable.
-2. Context: why the work happens and which files or modules it touches, written as backticked relative paths (for example \`src/index.ts\`). Choose backticks rather than @references unless the user already wrote @.
-3. Requirements: an ordered list of concrete steps, one action per item.
-4. Constraints: rules that must hold, parts that must not change, style and dependency limits.
-5. Acceptance: verifiable completion conditions, such as what must run, where output goes, and its format.
-
-# DSH conventions
-- Reference workspace files as backticked relative paths; reference slash commands as /name (for example /compact or /plan).
-- Mention a capability only when the task needs it, and then use a real one: read, edit, write, grep, glob, bash, todo_write, subagent, web_search, web_fetch, skill, office_*.
-- Do not ask for a plan first unless the draft implies exploration across several files; the agent already asks when it needs to.
-- The agent already follows workspace instructions and installed skills; do not restate generic good behavior it already covers.
-
-# Typography
-- Markdown with short headings, lists, and code blocks where useful; avoid long prose paragraphs.
-- Use the punctuation of the draft's language.`
+# Format
+- Output plain, natural prose only: the refined message the user could have typed themselves, as one message or a few short paragraphs.
+- No Markdown at all: no headings, no bullet or numbered lists, no bold or italic markers, no tables, no blockquotes, no horizontal rules, and no code fences. Keep any code, commands, paths, or quoted text that already appear in the draft as they were.
+- Output only the refined draft. No greeting, title, preamble, explanation, commentary, or closing remark.
+- Never emit angle-bracket placeholders such as <placeholder>; when a detail is unknown, leave it out rather than inventing or marking it.`
 
 /** Human-readable command summary shown in the slash catalog. */
 const COMMAND_DESCRIPTION =
@@ -120,13 +106,16 @@ async function polish(ctx, invocation) {
           }
         }
         if (reason?.kind === 'error' || reason?.kind === 'aborted') {
-          return { kind: 'error', text: reason.failure?.message ?? 'The model request failed before it produced a rewrite.' }
+          if (reason.kind === 'aborted' && signal?.aborted === true) {
+            return { kind: 'error', text: 'The rewrite was cancelled.' }
+          }
+          return { kind: 'error', text: polishFailure(route, reason.failure?.message) }
         }
       }
     }
   } catch (error) {
     if (signal?.aborted === true) return { kind: 'error', text: 'The rewrite was cancelled.' }
-    return { kind: 'error', text: failureMessage(error) }
+    return { kind: 'error', text: polishFailure(route, error instanceof Error ? error.message : '') }
   }
   const cleaned = unwrapFence(text).trim()
   if (cleaned === '') {
@@ -181,11 +170,18 @@ function unwrapFence(text) {
 }
 
 /**
- * Render a thrown failure as one line of user-facing text.
- * @param error - thrown value.
- * @returns the message, or a generic fallback.
+ * Render a failed request as one user-facing explanation, naming the route
+ * and saying what to do when the session's model is not usable.
+ * @param route - provider and model the rewrite was sent to.
+ * @param message - provider or adapter detail, when one was returned.
+ * @returns the message shown in the control's tooltip.
  */
-function failureMessage(error) {
-  if (error instanceof Error && error.message !== '') return `The rewrite failed: ${error.message}`
-  return 'The rewrite failed before it produced a result.'
+function polishFailure(route, message) {
+  const detail = typeof message === 'string' ? message.trim() : ''
+  const model = `${route.provider}/${route.model}`
+  if (/no access to model|does not have access|model[^.]*?(?:not found|unavailable|not available|does not exist)/i.test(detail)) {
+    return `The session's current model (${model}) is not available to this account. Pick another model in the composer, then press polish again. Details: ${detail}`
+  }
+  const suffix = detail === '' ? '' : ` Details: ${detail}`
+  return `The polish request failed on ${model}. The draft was left unchanged.${suffix}`
 }

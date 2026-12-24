@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-prompt-polish",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Rewrites the composer draft into a ready-to-run DSH prompt with one click.",
+  "description": "Lightly polishes the composer draft into clearer plain-language prose with one click.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
